@@ -12,7 +12,6 @@ const {
 // ── State ──
 let cy = null;
 let passedCourses = new Set();
-let panicMode = false;
 let selectedCourse = null;
 
 // ── Persistence ──
@@ -106,17 +105,6 @@ window.goBack = function () {
 };
 
 // Swap Groups feature removed
-
-// ── Panic Mode ──
-window.togglePanicMode = function () {
-    panicMode = !panicMode;
-    const btn = document.getElementById('panicBtn');
-    btn.classList.toggle('active', panicMode);
-    if (!panicMode) {
-        clearHighlights();
-        applyPassedStyles();
-    }
-};
 
 // ── Reset ──
 window.resetAll = function () {
@@ -366,18 +354,6 @@ function getCyStyle() {
             }
         },
         {
-            selector: 'node.panic-drop',
-            style: {
-                'background-color': '#FF6B6B',
-                'border-color': '#B71C1C',
-                'border-width': '3px',
-                'color': '#ffffff',
-                'shadow-blur': 18,
-                'shadow-color': 'rgba(255, 107, 107, 0.6)',
-                'shadow-opacity': 1,
-            }
-        },
-        {
             selector: 'node.dimmed',
             style: {
                 'opacity': 0.3,
@@ -404,16 +380,6 @@ function getCyStyle() {
             }
         },
         {
-            selector: 'edge.panic-edge',
-            style: {
-                'line-color': '#FF6B6B',
-                'target-arrow-color': '#FF6B6B',
-                'width': 3.5,
-                'line-opacity': 1,
-                'z-index': 5,
-            }
-        },
-        {
             selector: 'edge.dimmed',
             style: {
                 'opacity': 0.12,
@@ -426,11 +392,6 @@ function getCyStyle() {
 
 function onNodeClick(evt) {
     const nodeId = evt.target.id();
-
-    if (panicMode) {
-        runPanicSimulation(nodeId);
-        return;
-    }
 
     selectedCourse = nodeId;
     clearHighlights();
@@ -515,62 +476,45 @@ function applyPassedStyles() {
 
 function clearHighlights() {
     if (!cy) return;
-    cy.elements().removeClass('dimmed selected ancestor descendant highlighted-ancestor highlighted-descendant panic-drop panic-edge');
-}
-
-// ── Panic simulation ──
-function runPanicSimulation(courseId) {
-    clearHighlights();
-
-    const descendants = getAllDescendants(courseId);
-    const affected = new Set([courseId, ...descendants]);
-
-    // Dim everything
-    cy.elements().addClass('dimmed');
-
-    // Highlight affected courses
-    affected.forEach(id => {
-        const n = cy.getElementById(id);
-        n.removeClass('dimmed').addClass('panic-drop');
-    });
-
-    // Highlight affected edges
-    cy.edges().forEach(edge => {
-        const src = edge.source().id();
-        const tgt = edge.target().id();
-        if (affected.has(src) && affected.has(tgt)) {
-            edge.removeClass('dimmed').addClass('panic-edge');
-        }
-    });
-
-    // Show info
-    const course = getCourseById(courseId);
-    const infoEl = document.getElementById('courseInfo');
-    const totalAffectedCH = [...descendants].reduce((sum, id) => {
-        const c = getCourseById(id);
-        return sum + (c ? c.ch : 0);
-    }, course ? course.ch : 0);
-
-    infoEl.innerHTML = `
-    <div class="course-info__code" style="color: var(--red);">⚠️ PANIC SIMULATION</div>
-    <div class="course-info__name">${course ? course.name : courseId}</div>
-    <div class="course-info__meta">
-      <span class="meta-tag" style="border-color: var(--red); color: var(--red);">
-        ${affected.size} courses affected
-      </span>
-      <span class="meta-tag" style="border-color: var(--red); color: var(--red);">
-        ${totalAffectedCH} CH at risk
-      </span>
-    </div>
-    <p class="course-info__hint" style="color: var(--red); opacity: 0.8;">
-      Dropping/failing this course would cascade and lock all highlighted courses in red.
-    </p>
-  `;
+    cy.elements().removeClass('dimmed selected ancestor descendant highlighted-ancestor highlighted-descendant');
 }
 
 // Progress tracking removed as per user request
 
 // ═══════════ COURSE INFO PANEL ═══════════
+
+function getSemesterIndex(semester) {
+    return getSemesterOrder().findIndex(sem => sem === semester);
+}
+
+function getConsecutiveCreditSummary(courseId) {
+    const course = getCourseById(courseId);
+    if (!course) return { total: 0, courses: [] };
+
+    const descendants = [...getAllDescendants(courseId)];
+    const chainIds = [courseId, ...descendants];
+    const courses = chainIds
+        .map(id => getCourseById(id))
+        .filter(Boolean)
+        .sort((a, b) => {
+            const semDiff = getSemesterIndex(getEffectiveSemester(a)) - getSemesterIndex(getEffectiveSemester(b));
+            return semDiff || a.id.localeCompare(b.id);
+        });
+
+    return {
+        total: courses.reduce((sum, c) => sum + c.ch, 0),
+        courses,
+    };
+}
+
+function renderCreditChain(courses) {
+    if (courses.length === 0) return '';
+
+    return courses.map(c => {
+        const semLabel = SEMESTERS.find(s => s.id === getEffectiveSemester(c))?.short || '';
+        return `<li>${c.id} - ${c.ch} CH <span class="credit-chain__semester">${semLabel}</span></li>`;
+    }).join('');
+}
 
 function updateCourseInfo(courseId) {
     const el = document.getElementById('courseInfo');
@@ -591,6 +535,7 @@ function updateCourseInfo(courseId) {
     const dependents = getDependentsOf(courseId);
     const isPassed = passedCourses.has(courseId);
     const semLabel = SEMESTERS.find(s => s.id === getEffectiveSemester(course))?.label || '';
+    const creditSummary = getConsecutiveCreditSummary(courseId);
 
     el.innerHTML = `
     <div class="course-info__code">${course.id}</div>
@@ -608,6 +553,13 @@ function updateCourseInfo(courseId) {
       onclick="window.__togglePassed('${courseId}')">
       ${isPassed ? '✅ Passed — Click to Undo' : '☐ Mark as Passed'}
     </button>
+    <div class="course-info__section credit-chain">
+      <div class="course-info__section-title">Consecutive Credit Hours</div>
+      <div class="credit-chain__total">${creditSummary.total} CH</div>
+      <ul class="course-info__list credit-chain__list">
+        ${renderCreditChain(creditSummary.courses)}
+      </ul>
+    </div>
     ${prereqs.length > 0 ? `
       <div class="course-info__section">
         <div class="course-info__section-title">Prerequisites</div>
