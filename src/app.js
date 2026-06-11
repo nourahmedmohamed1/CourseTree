@@ -2,11 +2,12 @@
 // SBME Course Tree — Main Application
 // ═══════════════════════════════════════════════════════════════════
 
-import {
+// Global data from courseData.js is loaded first:
+const {
     COURSES, PREREQUISITES, CATEGORIES, SEMESTERS,
     getCourseById, getPrerequisitesOf, getDependentsOf,
     getAllAncestors, getAllDescendants
-} from './courseData.js';
+} = window;
 
 // ── State ──
 let cy = null;
@@ -215,6 +216,11 @@ function initGraph() {
 
     cy = cytoscape({
         container: document.getElementById('cy'),
+        
+        // 👇 التعديل هنا: منع تحريك الكورسات والسماح باختيارها 👇
+        autoungrabify: true,
+        autounselectify: false,
+        
         elements: { nodes, edges },
         layout: { name: 'preset' },
         userZoomingEnabled: true,
@@ -298,7 +304,12 @@ function getCyStyle() {
                 'target-arrow-color': 'rgba(0, 229, 204, 0.4)',
                 'target-arrow-shape': 'triangle',
                 'arrow-scale': 1,
-                'curve-style': 'bezier',
+
+                // ── هنا التعديل لضبط انحناء الخطوط (شكل التاكسي) ──
+                'curve-style': 'taxi',
+                'taxi-direction': 'vertical',
+                'taxi-turn': '40px',
+
                 'line-opacity': 0.5,
                 'transition-property': 'line-color, target-arrow-color, width, line-opacity',
                 'transition-duration': '0.3s',
